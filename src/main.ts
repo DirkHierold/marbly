@@ -1,60 +1,79 @@
-import './style.css'
-import heroImg from './assets/hero.png'
-import typescriptLogo from './assets/typescript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.ts'
+import './style.css';
+import { Game } from './Game';
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${typescriptLogo}" class="framework" alt="TypeScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
-  </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.ts</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+let game: Game | null = null;
 
-<div class="ticks"></div>
+async function init() {
+  const container = document.getElementById('game-container');
+  const startScreen = document.getElementById('start-screen');
+  const gameScreen = document.getElementById('game-screen');
+  const winScreen = document.getElementById('win-screen');
+  const startButton = document.getElementById('start-button');
+  const restartButton = document.getElementById('restart-button');
+  const controlInfo = document.getElementById('control-info');
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://www.typescriptlang.org" target="_blank">
-          <img class="button-icon" src="${typescriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+  if (!container || !startScreen || !gameScreen || !winScreen || !startButton || !restartButton || !controlInfo) {
+    console.error('Required DOM elements not found');
+    return;
+  }
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+  // Create game instance
+  game = new Game(container);
+  await game.init();
 
-setupCounter(document.querySelector<HTMLButtonElement>('#counter')!)
+  // Start button handler
+  startButton.addEventListener('click', async () => {
+    // Request gyroscope permission on iOS
+    if (game) {
+      await (game as any).gyroControls.requestPermission();
+
+      // Update control info
+      const isGyro = (game as any).gyroControls.isUsingGyroscope();
+      controlInfo.textContent = isGyro
+        ? '📱 Tilt to control'
+        : '⌨️ WASD / Arrows to control';
+
+      // Hide start screen, show game screen
+      startScreen.classList.add('hidden');
+      gameScreen.classList.remove('hidden');
+
+      // Start game
+      game.start();
+
+      // Check win condition
+      checkWinCondition();
+    }
+  });
+
+  // Restart button handler
+  restartButton.addEventListener('click', () => {
+    winScreen.classList.add('hidden');
+    startScreen.classList.remove('hidden');
+
+    // Reset game
+    if (game) {
+      game.dispose();
+    }
+    init();
+  });
+
+  function checkWinCondition() {
+    if (!game || !gameScreen || !winScreen) return;
+
+    const interval = setInterval(() => {
+      if (game && game.checkWinCondition() && gameScreen && winScreen) {
+        clearInterval(interval);
+        gameScreen.classList.add('hidden');
+        winScreen.classList.remove('hidden');
+        game.stop();
+      }
+    }, 100);
+  }
+}
+
+// Initialize when DOM is ready
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
