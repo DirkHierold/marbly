@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Keyboard, Moon, Play, RotateCcw, Smartphone, Sun, Trophy, type LucideIcon } from 'lucide-react';
 
 import { Game, type GameStatus } from './Game';
@@ -47,6 +47,7 @@ const SCREENS: Record<Exclude<GameStatus, 'playing'>, Screen> = {
 
 export function App() {
   useThemeColorMeta();
+  const { theme } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<Game | null>(null);
   const [status, setStatus] = useState<GameStatus>('ready');
@@ -55,13 +56,18 @@ export function App() {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const game = new Game(container, setStatus);
+    const game = new Game(container, theme, setStatus);
     gameRef.current = game;
     return () => {
       game.dispose();
       gameRef.current = null;
     };
+    // The game is created once; theme changes are applied by the effect below.
   }, []);
+
+  useEffect(() => {
+    gameRef.current?.setTheme(theme);
+  }, [theme]);
 
   const start = async () => {
     const game = gameRef.current;
@@ -71,72 +77,79 @@ export function App() {
     window.setTimeout(() => setUsingGyro(game.isUsingGyroscope()), 300);
   };
 
-  return (
-    <div className="relative h-dvh w-full overflow-hidden">
-      <div ref={containerRef} className="absolute inset-0" />
+  const playing = status === 'playing';
 
-      {status === 'playing' ? (
-        <Hud usingGyro={usingGyro} onRestart={start} />
-      ) : (
-        <Overlay screen={SCREENS[status]} showControls={status === 'ready'} onAction={start} />
-      )}
+  return (
+    <div className="flex h-dvh w-full flex-col overflow-hidden pt-safe-top">
+      <AppHeader
+        center={playing && <ControlBadge usingGyro={usingGyro} />}
+        end={
+          playing && (
+            <Button variant="outline" size="icon" onClick={start} aria-label="Neu starten">
+              <RotateCcw />
+            </Button>
+          )
+        }
+      />
+      <main className="relative min-h-0 flex-1">
+        <div ref={containerRef} className="absolute inset-0" />
+        {!playing && <Overlay screen={SCREENS[status]} showControls={status === 'ready'} onAction={start} />}
+      </main>
     </div>
   );
 }
 
-function Hud({ usingGyro, onRestart }: { usingGyro: boolean; onRestart: () => void }) {
+// One opaque bar on every screen: title left, control hint centred, actions and theme toggle right.
+function AppHeader({ center, end }: { center: ReactNode; end: ReactNode }) {
+  return (
+    <header className="grid h-11 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 bg-background px-4">
+      <span className="truncate text-lg font-semibold">Marbly</span>
+      <div className="flex items-center">{center}</div>
+      <div className="flex items-center justify-end gap-2">
+        {end}
+        <ThemeToggle />
+      </div>
+    </header>
+  );
+}
+
+function ControlBadge({ usingGyro }: { usingGyro: boolean }) {
   const Icon = usingGyro ? Smartphone : Keyboard;
   return (
-    <header className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 px-4 pt-safe-top">
-      <span className="flex h-9 items-center gap-1.5 rounded-md bg-background/80 px-3 text-xs font-semibold text-muted-foreground shadow-xs ring-1 ring-foreground/10 backdrop-blur">
-        <Icon className="size-4" aria-hidden="true" />
-        {usingGyro ? 'Gerät neigen' : 'WASD / Pfeiltasten'}
-      </span>
-      <Button
-        variant="outline"
-        size="icon"
-        className="pointer-events-auto bg-background/80 backdrop-blur"
-        onClick={onRestart}
-        aria-label="Neu starten"
-      >
-        <RotateCcw />
-      </Button>
-    </header>
+    <span className="flex h-9 items-center gap-1 text-xs font-semibold text-muted-foreground">
+      <Icon className="size-4" aria-hidden="true" />
+      {usingGyro ? 'Neigen' : 'WASD'}
+    </span>
   );
 }
 
 function Overlay({ screen, showControls, onAction }: { screen: Screen; showControls: boolean; onAction: () => void }) {
   const { icon: Icon, actionIcon: ActionIcon } = screen;
   return (
-    <div className="absolute inset-0 flex flex-col bg-background/40 backdrop-blur-sm">
-      <header className="flex items-center justify-end px-4 pt-safe-top">
-        <ThemeToggle />
-      </header>
-      <div className="flex flex-1 items-center justify-center p-4 pb-safe-bottom">
-        <Card className="w-full max-w-sm animate-pop">
-          <CardHeader className="justify-items-center text-center">
-            <div className={cn('mb-2 flex size-14 items-center justify-center rounded-full', screen.iconClass)}>
-              <Icon className="size-7" aria-hidden="true" />
+    <div className="absolute inset-0 flex items-center justify-center bg-background/40 p-4 pb-safe-bottom backdrop-blur-sm">
+      <Card className="w-full max-w-sm animate-pop">
+        <CardHeader className="justify-items-center text-center">
+          <div className={cn('mb-2 flex size-14 items-center justify-center rounded-full', screen.iconClass)}>
+            <Icon className="size-7" aria-hidden="true" />
+          </div>
+          <CardTitle className="text-2xl font-semibold">{screen.title}</CardTitle>
+          <CardDescription>{screen.description}</CardDescription>
+        </CardHeader>
+        {showControls && (
+          <CardContent>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <ControlHint icon={Smartphone} title="iPhone" text="Gerät neigen" />
+              <ControlHint icon={Keyboard} title="Desktop" text="WASD / Pfeiltasten" />
             </div>
-            <CardTitle className="text-2xl font-semibold">{screen.title}</CardTitle>
-            <CardDescription>{screen.description}</CardDescription>
-          </CardHeader>
-          {showControls && (
-            <CardContent>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <ControlHint icon={Smartphone} title="iPhone" text="Gerät neigen" />
-                <ControlHint icon={Keyboard} title="Desktop" text="WASD / Pfeiltasten" />
-              </div>
-            </CardContent>
-          )}
-          <CardFooter>
-            <Button size="lg" className="w-full" onClick={onAction} autoFocus>
-              <ActionIcon data-icon="inline-start" />
-              {screen.action}
-            </Button>
-          </CardFooter>
-        </Card>
-      </div>
+          </CardContent>
+        )}
+        <CardFooter>
+          <Button size="lg" className="w-full" onClick={onAction} autoFocus>
+            <ActionIcon data-icon="inline-start" />
+            {screen.action}
+          </Button>
+        </CardFooter>
+      </Card>
     </div>
   );
 }
@@ -167,7 +180,6 @@ function ThemeToggle() {
         if (value === 'light' || value === 'dark') setTheme(value);
       }}
       aria-label="Darstellung"
-      className="bg-background"
     >
       {options.map(({ value, icon: OptionIcon, label }) => (
         <ToggleGroupItem key={value} value={value} aria-label={label} className="size-9">

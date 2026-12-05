@@ -5,6 +5,7 @@ import { Level } from './levels/Level';
 import { GyroControls } from './controls/GyroControls';
 import { CameraController } from './camera/CameraController';
 import { RollingSound } from './audio/RollingSound';
+import { PALETTES, type SceneTheme } from './scene/palette';
 
 export type GameStatus = 'ready' | 'playing' | 'won' | 'lost';
 
@@ -27,38 +28,49 @@ export class Game {
   private status: GameStatus = 'ready';
   private frameId = 0;
   private onStatusChange: (status: GameStatus) => void;
+  private container: HTMLElement;
+  private resizeObserver: ResizeObserver;
+  private background = new THREE.Color();
+  private fog = new THREE.Fog(0xffffff, 25, 70);
+  private hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x808080);
+  private sun = new THREE.DirectionalLight(0xffffff);
 
-  constructor(container: HTMLElement, onStatusChange: (status: GameStatus) => void) {
+  constructor(container: HTMLElement, theme: SceneTheme, onStatusChange: (status: GameStatus) => void) {
+    this.container = container;
     this.onStatusChange = onStatusChange;
 
-    this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.Fog(0x87ceeb, 40, 120);
+    // Distant geometry fades into the background colour.
+    this.scene.background = this.background;
+    this.scene.fog = this.fog;
 
-    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 500);
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 500);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
     container.appendChild(this.renderer.domElement);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8d9db6, 1.2));
-    const sun = new THREE.DirectionalLight(0xffffff, 2);
-    sun.position.set(10, 25, 10);
-    sun.castShadow = true;
-    sun.shadow.camera.left = -30;
-    sun.shadow.camera.right = 30;
-    sun.shadow.camera.top = 30;
-    sun.shadow.camera.bottom = -30;
-    sun.shadow.mapSize.set(2048, 2048);
-    this.scene.add(sun);
+    this.scene.add(this.hemisphereLight);
+    this.sun.position.set(8, 25, 12);
+    this.sun.castShadow = true;
+    this.sun.shadow.camera.left = -30;
+    this.sun.shadow.camera.right = 30;
+    this.sun.shadow.camera.top = 30;
+    this.sun.shadow.camera.bottom = -30;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.scene.add(this.sun);
 
     this.level = new Level(this.scene, this.physicsWorld);
     this.marble = new Marble(this.scene, this.physicsWorld, this.level.spawnPosition);
     this.cameraController = new CameraController(this.camera, this.level.spawnPosition);
+    this.setTheme(theme);
 
-    window.addEventListener('resize', this.onResize);
+    // The canvas fills the game area below the header, not the whole window.
+    this.resizeObserver = new ResizeObserver(this.onResize);
+    this.resizeObserver.observe(container);
+    this.onResize();
     this.timer.connect(document);
     this.frameId = requestAnimationFrame(this.animate);
   }
@@ -72,6 +84,17 @@ export class Game {
     this.marble.reset(this.level.spawnPosition);
     this.cameraController.snapTo(this.level.spawnPosition);
     this.setStatus('playing');
+  }
+
+  /** Switch the monochrome scene palette; safe to call mid-game. */
+  setTheme(theme: SceneTheme): void {
+    const palette = PALETTES[theme];
+    this.background.set(palette.background);
+    this.fog.color.set(palette.background);
+    this.hemisphereLight.intensity = palette.hemisphere;
+    this.sun.intensity = palette.sun;
+    this.level.applyPalette(palette);
+    this.marble.setColor(palette.marble);
   }
 
   isUsingGyroscope(): boolean {
@@ -109,14 +132,16 @@ export class Game {
   };
 
   private onResize = (): void => {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+    const { clientWidth: width, clientHeight: height } = this.container;
+    if (width === 0 || height === 0) return;
+    this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setSize(width, height);
   };
 
   dispose(): void {
     cancelAnimationFrame(this.frameId);
-    window.removeEventListener('resize', this.onResize);
+    this.resizeObserver.disconnect();
     this.timer.dispose();
     this.controls.dispose();
     this.sound.dispose();

@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
+import { createCheckerTexture, type ScenePalette } from '../scene/palette';
+
+type SurfaceRole = 'platform' | 'wall';
 
 const SLAB = 0.5;
 const WALL_HEIGHT = 1.5;
@@ -20,7 +23,13 @@ export class Level {
   private objects: THREE.Object3D[] = [];
   private goalPosition = new THREE.Vector3();
   private goalRadius = 1.5;
-  private goalRing: THREE.Mesh | null = null;
+  private goalDisc: THREE.Mesh | null = null;
+  /** Shared side material per role; tops are per box because the checker repeat depends on the box size. */
+  private sideMaterials: Record<SurfaceRole, THREE.MeshStandardMaterial> = {
+    platform: new THREE.MeshStandardMaterial({ roughness: 1 }),
+    wall: new THREE.MeshStandardMaterial({ roughness: 1 }),
+  };
+  private topMaterials: Record<SurfaceRole, THREE.MeshStandardMaterial[]> = { platform: [], wall: [] };
 
   constructor(scene: THREE.Scene, physicsWorld: PhysicsWorld) {
     this.scene = scene;
@@ -32,7 +41,7 @@ export class Level {
     // Start platform: 10×10, top surface at y = 0.
     const startSize = 10;
     const startTop = 0;
-    this.createBox(new THREE.Vector3(0, startTop - SLAB / 2, 0), startSize, SLAB, startSize, 0x4caf50);
+    this.createBox(new THREE.Vector3(0, startTop - SLAB / 2, 0), startSize, SLAB, startSize, 'platform');
     // Back wall only (behind the spawn); the front edge leads onto the ramp.
     this.createWall(0, startTop, startSize / 2 + WALL_THICKNESS / 2, startSize + 2 * WALL_THICKNESS, WALL_THICKNESS);
     this.createWall(-(startSize / 2 + WALL_THICKNESS / 2), startTop, 0, WALL_THICKNESS, startSize);
@@ -51,13 +60,13 @@ export class Level {
     const rampRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rampAngle);
     const rampNormal = new THREE.Vector3(0, 1, 0).applyQuaternion(rampRotation);
     const rampCenter = rampStart.clone().add(rampEnd).multiplyScalar(0.5).addScaledVector(rampNormal, -SLAB / 2);
-    this.createBox(rampCenter, rampWidth, SLAB, rampLength, 0x9e9eb8, rampRotation);
+    this.createBox(rampCenter, rampWidth, SLAB, rampLength, 'platform', rampRotation);
 
     // Goal platform: flush with the top of the ramp.
     const goalSize = 8;
     const goalTop = rampEnd.y;
     const goalCenterZ = rampEnd.z - goalSize / 2;
-    this.createBox(new THREE.Vector3(0, goalTop - SLAB / 2, goalCenterZ), goalSize, SLAB, goalSize, 0x5c6bc0);
+    this.createBox(new THREE.Vector3(0, goalTop - SLAB / 2, goalCenterZ), goalSize, SLAB, goalSize, 'platform');
     this.createWall(0, goalTop, goalCenterZ - goalSize / 2 - WALL_THICKNESS / 2, goalSize + 2 * WALL_THICKNESS, WALL_THICKNESS);
     this.createWall(-(goalSize / 2 + WALL_THICKNESS / 2), goalTop, goalCenterZ, WALL_THICKNESS, goalSize);
     this.createWall(goalSize / 2 + WALL_THICKNESS / 2, goalTop, goalCenterZ, WALL_THICKNESS, goalSize);
@@ -68,7 +77,7 @@ export class Level {
 
   /** A wall standing on a surface at height `baseY`. */
   private createWall(x: number, baseY: number, z: number, width: number, depth: number): void {
-    this.createBox(new THREE.Vector3(x, baseY + WALL_HEIGHT / 2 - SLAB / 2, z), width, WALL_HEIGHT + SLAB, depth, 0x757575);
+    this.createBox(new THREE.Vector3(x, baseY + WALL_HEIGHT / 2 - SLAB / 2, z), width, WALL_HEIGHT + SLAB, depth, 'wall');
   }
 
   private createBox(
@@ -76,13 +85,14 @@ export class Level {
     width: number,
     height: number,
     depth: number,
-    color: number,
+    role: SurfaceRole,
     rotation = new THREE.Quaternion()
   ): void {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(width, height, depth),
-      new THREE.MeshStandardMaterial({ color })
-    );
+    const top = new THREE.MeshStandardMaterial({ roughness: 1, map: createCheckerTexture(width, depth) });
+    this.topMaterials[role].push(top);
+    const side = this.sideMaterials[role];
+    // BoxGeometry face order: +x, -x, +y (top), -y, +z, -z.
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), [side, side, top, side, side, side]);
     mesh.position.copy(position);
     mesh.quaternion.copy(rotation);
     mesh.castShadow = true;
@@ -96,21 +106,28 @@ export class Level {
     this.physicsWorld.createCollider(colliderDesc);
   }
 
+  /** Black/white checkered finish disc, independent of the theme. */
   private createGoalIndicator(): void {
-    const ring = new THREE.Mesh(
-      new THREE.CylinderGeometry(this.goalRadius, this.goalRadius, 0.1, 48),
-      new THREE.MeshStandardMaterial({ color: 0xffd54f, emissive: 0xffa000, emissiveIntensity: 0.6 })
-    );
-    ring.position.copy(this.goalPosition);
-    ring.position.y += 0.05;
-    ring.receiveShadow = true;
-    this.goalRing = ring;
-    this.add(ring);
+    const side = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 1 });
+    const top = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 1,
+      map: createCheckerTexture(2 * this.goalRadius, 2 * this.goalRadius, 1),
+    });
+    // CylinderGeometry groups: side, top, bottom.
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(this.goalRadius, this.goalRadius, 0.1, 48), [side, top, side]);
+    disc.position.copy(this.goalPosition);
+    disc.position.y += 0.05;
+    disc.receiveShadow = true;
+    this.goalDisc = disc;
+    this.add(disc);
+  }
 
-    const light = new THREE.PointLight(0xffd54f, 2, 10);
-    light.position.copy(this.goalPosition);
-    light.position.y += 2;
-    this.add(light);
+  applyPalette(palette: ScenePalette): void {
+    this.sideMaterials.platform.color.set(palette.platformSide);
+    this.sideMaterials.wall.color.set(palette.wallSide);
+    for (const material of this.topMaterials.platform) material.color.set(palette.platformTop);
+    for (const material of this.topMaterials.wall) material.color.set(palette.wallTop);
   }
 
   private add(object: THREE.Object3D): void {
@@ -118,11 +135,9 @@ export class Level {
     this.objects.push(object);
   }
 
-  /** Gentle pulse on the goal so it is easy to spot. */
+  /** Slow spin on the goal so it is easy to spot. */
   update(elapsed: number): void {
-    if (this.goalRing?.material instanceof THREE.MeshStandardMaterial) {
-      this.goalRing.material.emissiveIntensity = 0.5 + Math.sin(elapsed * 3) * 0.3;
-    }
+    if (this.goalDisc) this.goalDisc.rotation.y = elapsed * 0.6;
   }
 
   checkGoal(marblePosition: THREE.Vector3): boolean {
@@ -141,7 +156,11 @@ export class Level {
       this.scene.remove(object);
       if (object instanceof THREE.Mesh) {
         object.geometry.dispose();
-        if (object.material instanceof THREE.Material) object.material.dispose();
+        const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of new Set(materials)) {
+          if (material instanceof THREE.MeshStandardMaterial) material.map?.dispose();
+          material.dispose();
+        }
       }
     }
     this.objects = [];

@@ -17,7 +17,7 @@ export class Marble {
 
     this.mesh = new THREE.Mesh(
       new THREE.SphereGeometry(this.radius, 32, 32),
-      new THREE.MeshStandardMaterial({ color: 0xff3366, metalness: 0.5, roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ roughness: 0.25 })
     );
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
@@ -47,6 +47,10 @@ export class Marble {
     this.mesh.position.set(position.x, position.y, position.z);
     const rotation = this.rigidBody.rotation();
     this.mesh.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
+  }
+
+  setColor(color: number): void {
+    if (this.mesh.material instanceof THREE.MeshStandardMaterial) this.mesh.material.color.set(color);
   }
 
   getPosition(): THREE.Vector3 {
