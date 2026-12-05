@@ -1,109 +1,87 @@
 import * as THREE from 'three';
 
+/** iOS 13+ exposes a static permission request on DeviceOrientationEvent. */
+type OrientationEventWithPermission = typeof DeviceOrientationEvent & {
+  requestPermission?: () => Promise<PermissionState>;
+};
+
+/** Device tilt (degrees) that maps to full force. */
+const MAX_TILT_DEGREES = 45;
+
+/**
+ * Tilt input from the device gyroscope, with WASD / arrow keys as fallback.
+ * Tilt x: +1 = roll right, -1 = roll left. Tilt z: +1 = roll towards the camera, -1 = roll away.
+ */
 export class GyroControls {
   private tilt = new THREE.Vector2(0, 0);
-  private hasPermission = false;
-  private useKeyboard = true;
   private keyboardTilt = new THREE.Vector2(0, 0);
-  private keys: Set<string> = new Set();
+  private keys = new Set<string>();
+  private gyroActive = false;
 
-  async init(): Promise<void> {
-    // Setup keyboard controls
-    window.addEventListener('keydown', this.onKeyDown.bind(this));
-    window.addEventListener('keyup', this.onKeyUp.bind(this));
-
-    // Check if DeviceOrientation API is available
-    if (typeof DeviceOrientationEvent !== 'undefined') {
-      // For iOS 13+ we need to request permission
-      if (typeof (DeviceOrientationEvent as any).requestPermission === 'function') {
-        // Will be called when user clicks start button
-        return;
-      } else {
-        // Android or older iOS, no permission needed
-        this.enableGyroscope();
-      }
-    }
+  constructor() {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
   }
 
+  /** Must be called from a user gesture (tap) so iOS shows its permission prompt. */
   async requestPermission(): Promise<boolean> {
-    if (typeof (DeviceOrientationEvent as any).requestPermission === 'function') {
+    if (this.gyroActive) return true;
+    if (typeof DeviceOrientationEvent === 'undefined') return false;
+
+    const { requestPermission } = DeviceOrientationEvent as OrientationEventWithPermission;
+    if (requestPermission) {
       try {
-        const permission = await (DeviceOrientationEvent as any).requestPermission();
-        if (permission === 'granted') {
-          this.enableGyroscope();
-          return true;
-        }
+        if ((await requestPermission()) !== 'granted') return false;
       } catch (error) {
-        console.error('Permission denied:', error);
+        console.error('Gyroscope permission denied:', error);
+        return false;
       }
-    } else {
-      this.enableGyroscope();
-      return true;
     }
-    return false;
+
+    window.addEventListener('deviceorientation', this.onDeviceOrientation);
+    return true;
   }
 
-  private enableGyroscope(): void {
-    this.hasPermission = true;
-    this.useKeyboard = false;
-    window.addEventListener('deviceorientation', this.onDeviceOrientation.bind(this));
-  }
+  private onDeviceOrientation = (event: DeviceOrientationEvent): void => {
+    if (event.beta === null || event.gamma === null) return;
+    this.gyroActive = true;
+    // gamma: left/right tilt, positive when the right edge goes down → roll right.
+    this.tilt.x = THREE.MathUtils.clamp(event.gamma / MAX_TILT_DEGREES, -1, 1);
+    // beta: front/back tilt, negative when the top edge goes down → roll away from the camera.
+    this.tilt.y = THREE.MathUtils.clamp(event.beta / MAX_TILT_DEGREES, -1, 1);
+  };
 
-  private onDeviceOrientation(event: DeviceOrientationEvent): void {
-    if (event.beta !== null && event.gamma !== null) {
-      // Beta is front-to-back tilt (-180 to 180)
-      // Gamma is left-to-right tilt (-90 to 90)
-
-      // Normalize to -1 to 1 range
-      const beta = THREE.MathUtils.clamp(event.beta / 45, -1, 1);
-      const gamma = THREE.MathUtils.clamp(event.gamma / 45, -1, 1);
-
-      // Map to tilt (invert for natural feel)
-      this.tilt.x = -gamma; // Negative because tilting right should roll right
-      this.tilt.y = beta;   // Forward tilt
-    }
-  }
-
-  private onKeyDown(event: KeyboardEvent): void {
+  private onKeyDown = (event: KeyboardEvent): void => {
     this.keys.add(event.key.toLowerCase());
     this.updateKeyboardTilt();
-  }
+  };
 
-  private onKeyUp(event: KeyboardEvent): void {
+  private onKeyUp = (event: KeyboardEvent): void => {
     this.keys.delete(event.key.toLowerCase());
     this.updateKeyboardTilt();
-  }
+  };
 
   private updateKeyboardTilt(): void {
-    this.keyboardTilt.set(0, 0);
-
-    if (this.keys.has('arrowleft') || this.keys.has('a')) {
-      this.keyboardTilt.x = -1;
-    }
-    if (this.keys.has('arrowright') || this.keys.has('d')) {
-      this.keyboardTilt.x = 1;
-    }
-    if (this.keys.has('arrowup') || this.keys.has('w')) {
-      this.keyboardTilt.y = 1;
-    }
-    if (this.keys.has('arrowdown') || this.keys.has('s')) {
-      this.keyboardTilt.y = -1;
-    }
-
-    // Normalize diagonal movement
-    if (this.keyboardTilt.length() > 1) {
-      this.keyboardTilt.normalize();
-    }
+    const pressed = (...names: string[]) => names.some((name) => this.keys.has(name));
+    this.keyboardTilt.set(
+      (pressed('arrowright', 'd') ? 1 : 0) - (pressed('arrowleft', 'a') ? 1 : 0),
+      (pressed('arrowdown', 's') ? 1 : 0) - (pressed('arrowup', 'w') ? 1 : 0)
+    );
+    if (this.keyboardTilt.length() > 1) this.keyboardTilt.normalize();
   }
 
   getTilt(): { x: number; z: number } {
-    if (this.useKeyboard) {
-      return { x: this.keyboardTilt.x, z: this.keyboardTilt.y };
-    }
-    return { x: this.tilt.x, z: this.tilt.y };
+    const source = this.gyroActive ? this.tilt : this.keyboardTilt;
+    return { x: source.x, z: source.y };
   }
 
   isUsingGyroscope(): boolean {
-    return !this.useKeyboard && this.hasPermission;
+    return this.gyroActive;
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('deviceorientation', this.onDeviceOrientation);
   }
 }

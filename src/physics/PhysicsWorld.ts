@@ -1,21 +1,29 @@
 import RAPIER from '@dimforge/rapier3d';
 
+/** Fixed physics step, independent of the display refresh rate (60 Hz, 120 Hz ProMotion, …). */
+const FIXED_STEP = 1 / 60;
+const MAX_STEPS_PER_FRAME = 5;
+
 export class PhysicsWorld {
-  public world: RAPIER.World;
-  private eventQueue: RAPIER.EventQueue;
+  readonly world: RAPIER.World;
+  private accumulator = 0;
 
   constructor() {
-    const gravity = { x: 0.0, y: -9.81, z: 0.0 };
-    this.world = new RAPIER.World(gravity);
-    this.eventQueue = new RAPIER.EventQueue(true);
+    this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    this.world.timestep = FIXED_STEP;
   }
 
   setGravity(x: number, y: number, z: number): void {
     this.world.gravity = { x, y, z };
   }
 
-  step(): void {
-    this.world.step(this.eventQueue);
+  /** Advance the simulation by the elapsed frame time in fixed steps. */
+  step(deltaTime: number): void {
+    this.accumulator = Math.min(this.accumulator + deltaTime, FIXED_STEP * MAX_STEPS_PER_FRAME);
+    while (this.accumulator >= FIXED_STEP) {
+      this.world.step();
+      this.accumulator -= FIXED_STEP;
+    }
   }
 
   createRigidBody(desc: RAPIER.RigidBodyDesc): RAPIER.RigidBody {
@@ -23,9 +31,10 @@ export class PhysicsWorld {
   }
 
   createCollider(desc: RAPIER.ColliderDesc, rigidBody?: RAPIER.RigidBody): RAPIER.Collider {
-    if (rigidBody) {
-      return this.world.createCollider(desc, rigidBody);
-    }
-    return this.world.createCollider(desc);
+    return this.world.createCollider(desc, rigidBody);
+  }
+
+  dispose(): void {
+    this.world.free();
   }
 }

@@ -4,141 +4,126 @@ import { Marble } from './entities/Marble';
 import { Level } from './levels/Level';
 import { GyroControls } from './controls/GyroControls';
 import { CameraController } from './camera/CameraController';
+import { RollingSound } from './audio/RollingSound';
+
+export type GameStatus = 'ready' | 'playing' | 'won' | 'lost';
+
+/** Horizontal gravity at full tilt (m/s²). */
+const TILT_FORCE = 15;
+/** Frame time cap so a backgrounded tab does not catch up in one jump. */
+const MAX_FRAME_TIME = 0.1;
 
 export class Game {
-  private scene: THREE.Scene;
+  private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
-  private physicsWorld: PhysicsWorld | null = null;
-  private marble: Marble | null = null;
-  private level: Level | null = null;
-  private gyroControls: GyroControls;
+  private physicsWorld = new PhysicsWorld();
+  private level: Level;
+  private marble: Marble;
+  private controls = new GyroControls();
   private cameraController: CameraController;
-  private clock: THREE.Clock;
-  private isRunning = false;
+  private sound = new RollingSound();
+  private timer = new THREE.Timer();
+  private status: GameStatus = 'ready';
+  private frameId = 0;
+  private onStatusChange: (status: GameStatus) => void;
 
-  constructor(container: HTMLElement) {
-    // Create scene
-    this.scene = new THREE.Scene();
+  constructor(container: HTMLElement, onStatusChange: (status: GameStatus) => void) {
+    this.onStatusChange = onStatusChange;
+
     this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.Fog(0x87ceeb, 50, 200);
+    this.scene.fog = new THREE.Fog(0x87ceeb, 40, 120);
 
-    // Create camera
-    this.camera = new THREE.PerspectiveCamera(
-      75,
-      window.innerWidth / window.innerHeight,
-      0.1,
-      1000
-    );
-    this.camera.position.set(0, 10, 15);
-    this.camera.lookAt(0, 0, 0);
+    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 500);
 
-    // Create renderer
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Add lighting
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-    this.scene.add(ambientLight);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8d9db6, 1.2));
+    const sun = new THREE.DirectionalLight(0xffffff, 2);
+    sun.position.set(10, 25, 10);
+    sun.castShadow = true;
+    sun.shadow.camera.left = -30;
+    sun.shadow.camera.right = 30;
+    sun.shadow.camera.top = 30;
+    sun.shadow.camera.bottom = -30;
+    sun.shadow.mapSize.set(2048, 2048);
+    this.scene.add(sun);
 
-    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(10, 20, 10);
-    directionalLight.castShadow = true;
-    directionalLight.shadow.camera.left = -50;
-    directionalLight.shadow.camera.right = 50;
-    directionalLight.shadow.camera.top = 50;
-    directionalLight.shadow.camera.bottom = -50;
-    directionalLight.shadow.mapSize.width = 2048;
-    directionalLight.shadow.mapSize.height = 2048;
-    this.scene.add(directionalLight);
-
-    // Initialize controls and camera controller
-    this.gyroControls = new GyroControls();
-    this.cameraController = new CameraController(this.camera);
-    this.clock = new THREE.Clock();
-
-    // Handle window resize
-    window.addEventListener('resize', this.onWindowResize.bind(this));
-  }
-
-  async init(): Promise<void> {
-    // Initialize Rapier physics (auto-initialized with dynamic import)
-    this.physicsWorld = new PhysicsWorld();
-
-    // Create level
     this.level = new Level(this.scene, this.physicsWorld);
+    this.marble = new Marble(this.scene, this.physicsWorld, this.level.spawnPosition);
+    this.cameraController = new CameraController(this.camera, this.level.spawnPosition);
 
-    // Create marble
-    this.marble = new Marble(this.scene, this.physicsWorld);
-
-    // Setup controls
-    await this.gyroControls.init();
+    window.addEventListener('resize', this.onResize);
+    this.timer.connect(document);
+    this.frameId = requestAnimationFrame(this.animate);
   }
 
-  start(): void {
-    if (!this.physicsWorld || !this.marble) {
-      console.error('Game not initialized');
-      return;
-    }
-    this.isRunning = true;
-    this.animate();
+  /**
+   * Starts (or restarts) a run from the spawn point.
+   * Call from a tap handler: it asks for gyroscope permission and unlocks audio on iOS.
+   */
+  async start(): Promise<void> {
+    await Promise.all([this.controls.requestPermission(), this.sound.unlock()]);
+    this.marble.reset(this.level.spawnPosition);
+    this.cameraController.snapTo(this.level.spawnPosition);
+    this.setStatus('playing');
   }
 
-  stop(): void {
-    this.isRunning = false;
+  isUsingGyroscope(): boolean {
+    return this.controls.isUsingGyroscope();
   }
 
-  private animate(): void {
-    if (!this.isRunning) return;
+  private setStatus(status: GameStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    if (status !== 'playing') this.sound.mute();
+    this.onStatusChange(status);
+  }
 
-    requestAnimationFrame(this.animate.bind(this));
+  private animate = (timestamp: number): void => {
+    this.frameId = requestAnimationFrame(this.animate);
+    this.timer.update(timestamp);
+    const deltaTime = Math.min(this.timer.getDelta(), MAX_FRAME_TIME);
 
-    const deltaTime = this.clock.getDelta();
-
-    // Update physics
-    if (this.physicsWorld) {
-      // Apply gyroscope tilt to gravity
-      const tilt = this.gyroControls.getTilt();
-      this.physicsWorld.setGravity(tilt.x * 15, -9.81, tilt.z * 15);
-      this.physicsWorld.step();
-    }
-
-    // Update marble
-    if (this.marble) {
+    if (this.status === 'playing') {
+      const tilt = this.controls.getTilt();
+      this.physicsWorld.setGravity(tilt.x * TILT_FORCE, -9.81, tilt.z * TILT_FORCE);
+      this.physicsWorld.step(deltaTime);
       this.marble.update();
+
+      const position = this.marble.getPosition();
+      this.sound.update(this.marble.getSpeed(), this.marble.isGrounded());
+
+      if (this.level.checkGoal(position)) this.setStatus('won');
+      else if (this.level.hasFallen(position)) this.setStatus('lost');
     }
 
-    // Update camera
-    if (this.marble && this.cameraController) {
-      const marblePos = this.marble.getPosition();
-      this.cameraController.update(marblePos, deltaTime);
-    }
-
-    // Render scene
+    this.level.update(this.timer.getElapsed());
+    this.cameraController.update(this.marble.getPosition(), deltaTime);
     this.renderer.render(this.scene, this.camera);
-  }
+  };
 
-  private onWindowResize(): void {
+  private onResize = (): void => {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-  }
-
-  checkWinCondition(): boolean {
-    if (!this.marble || !this.level) return false;
-    const marblePos = this.marble.getPosition();
-    return this.level.checkGoal(marblePos);
-  }
+  };
 
   dispose(): void {
-    this.stop();
-    window.removeEventListener('resize', this.onWindowResize.bind(this));
+    cancelAnimationFrame(this.frameId);
+    window.removeEventListener('resize', this.onResize);
+    this.timer.dispose();
+    this.controls.dispose();
+    this.sound.dispose();
+    this.marble.dispose();
+    this.level.dispose();
+    this.physicsWorld.dispose();
     this.renderer.dispose();
-    if (this.marble) this.marble.dispose();
-    if (this.level) this.level.dispose();
+    this.renderer.domElement.remove();
   }
 }

@@ -1,41 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>Marbly - 3D Marble Game</title>
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Marbly" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Marbly</title>
   </head>
   <body>
-    <div id="game-container"></div>
-
-    <div id="ui-overlay">
-      <div id="start-screen" class="screen">
-        <h1>🎮 Marbly</h1>
-        <p>Tilt your device (or use WASD/arrows) to roll the marble to the golden goal!</p>
-        <button id="start-button" class="button primary">Start Game</button>
-        <div id="instructions">
-          <h3>Controls</h3>
-          <p><strong>Mobile:</strong> Tilt your device</p>
-          <p><strong>Desktop:</strong> Use WASD or arrow keys</p>
-        </div>
-      </div>
-
-      <div id="game-screen" class="screen hidden">
-        <div id="hud">
-          <div id="control-info"></div>
-        </div>
-      </div>
-
-      <div id="win-screen" class="screen hidden">
-        <h1>🎉 You Win!</h1>
-        <p>You reached the goal!</p>
-        <button id="restart-button" class="button primary">Play Again</button>
-      </div>
-    </div>
-
-    <script type="module" src="/src/main.ts"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
