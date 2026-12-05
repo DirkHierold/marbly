@@ -5,7 +5,8 @@ import { defineConfig } from 'vite';
 import mkcert from 'vite-plugin-mkcert';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), mkcert()],
+  // mkcert only for the HTTPS dev server (gyroscope needs HTTPS on the iPhone), not for builds/CI.
+  plugins: [react(), tailwindcss(), { ...mkcert(), apply: 'serve' }],
   base: '/marbly/',
   resolve: {
     alias: {
