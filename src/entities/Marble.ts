@@ -29,6 +29,9 @@ export class Marble {
         .setLinearDamping(0.4)
         .setAngularDamping(0.4)
         .setCcdEnabled(true)
+        // Tilt only changes world gravity, which does not wake a sleeping body:
+        // a marble at rest (corner, after restart) would otherwise ignore all input.
+        .setCanSleep(false)
     );
     physicsWorld.createCollider(
       RAPIER.ColliderDesc.ball(this.radius).setRestitution(0.3).setFriction(0.7).setDensity(1.0),
